@@ -70,7 +70,7 @@ The code is intentionally simple for oral defense:
 
 ## Agent Design
 
-The `.pi/agents` folder defines seven agents:
+The `.pi/agents` folder defines ten agents:
 
 - `orchestrator_agent`: coordinates the full pipeline and handoffs.
 - `permission_gate_agent`: blocks unauthorized targets before network activity.
@@ -86,7 +86,7 @@ The `.pi/agents` folder defines seven agents:
 ## Install
 
 ```bash
-cd security-agents
+cd Network-Recon-Risk-Profiler
 pip install -r requirements.txt
 ```
 
@@ -111,7 +111,7 @@ python -m http.server 8000 --bind 127.0.0.1
 Terminal 2:
 
 ```bash
-python .pi/tools/main_pipeline.py --target localhost --ports "8000,8080,3306,5432,6379"
+python .pi/tools/main_pipeline.py --target localhost --ports "8000,8080,3306,5432,6379" --offline
 ```
 
 Outputs:
@@ -161,6 +161,8 @@ Why this file exists:
 
 ```bash
 python -m unittest discover -s tests
+python -m coverage run -m unittest discover -s tests
+python -m coverage report --fail-under=80
 python -m compileall test_api.py .pi/tools
 ```
 
@@ -196,6 +198,66 @@ python .pi/tools/threat_monitor.py --live --duration 20 --poll-interval 2
 
 Optional Discord/email alerting is controlled by `.env` variables shown in
 `.env.example`.
+
+Live mode stores delivered alert IDs in `monitor_state.json`, so repeated polls
+do not resend the same alert.
+
+## Run The API And Dashboard
+
+```bash
+uvicorn api_server:app --app-dir .pi/tools --host 127.0.0.1 --port 8000
+```
+
+Open:
+
+- Dashboard: `http://127.0.0.1:8000`
+- OpenAPI documentation: `http://127.0.0.1:8000/docs`
+- Health check: `http://127.0.0.1:8000/health`
+
+Optional API protection:
+
+```env
+API_KEY=replace_with_a_long_random_value
+ALLOW_NON_ALLOWLISTED_TARGETS=false
+```
+
+## Run With Docker
+
+```bash
+docker compose up --build
+```
+
+The container exposes the dashboard on `http://127.0.0.1:8000`.
+
+## Production Improvements
+
+- Port and timeout validation with bounded scan size.
+- Explicit offline report mode for stable demos.
+- Service guessing, TLS metadata, CNAME/SOA/PTR DNS support, and limited UDP tooling.
+- Explainable risk drivers and public/private/local target classification.
+- Monitoring notification deduplication and clear missing-log errors.
+- FastAPI dashboard, optional API key, audit log, Docker, and GitHub Actions.
+
+See `DEVELOPMENT.md` for architecture, safety boundaries, and extension guidance.
+
+Limited UDP reachability check for an authorized lab target:
+
+```bash
+python .pi/tools/udp_scanner.py --target localhost --ports "53,123,161"
+```
+
+UDP timeouts are reported as `open_or_filtered`; they are not treated as proof
+that a UDP service is open.
+
+Compare the Isolation Forest score with a supervised Random Forest on the
+included classroom scenarios:
+
+```bash
+python .pi/tools/evaluate_models.py
+```
+
+The output includes precision, recall, false-positive rate, and a warning that
+the small classroom dataset is not sufficient for production decisions.
 
 Public log files included:
 

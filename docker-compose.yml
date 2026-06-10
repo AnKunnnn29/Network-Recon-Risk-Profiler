@@ -1,0 +1,12 @@
+services:
+  risk-profiler:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      API_KEY: ${API_KEY:-}
+      ALLOW_NON_ALLOWLISTED_TARGETS: "false"
+    volumes:
+      - ./.pi/triage:/app/.pi/triage
+      - ./.pi/results:/app/.pi/results
+      - ./.pi/alerts:/app/.pi/alerts

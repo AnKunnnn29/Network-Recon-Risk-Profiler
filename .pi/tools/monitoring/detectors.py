@@ -17,6 +17,7 @@ from typing import Any
 
 
 BRUTE_FORCE_THRESHOLD = 5
+BRUTE_FORCE_WINDOW_SECONDS = 300
 TRAFFIC_EVENT_THRESHOLD = 20
 TRAFFIC_BYTES_THRESHOLD = 50_000_000
 
@@ -90,7 +91,9 @@ def load_events(path: str | Path) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
     log_path = Path(path)
     if not log_path.exists():
-        return events
+        raise FileNotFoundError(f"Log file does not exist: {log_path}")
+    if not log_path.is_file():
+        raise ValueError(f"Log path is not a file: {log_path}")
 
     for line_number, line in enumerate(log_path.read_text(encoding="utf-8").splitlines(), 1):
         text = line.strip()
@@ -139,6 +142,7 @@ def build_alert(
         "id": alert_id(category, evidence),
         "category": category,
         "severity": severity,
+        "status": "new",
         "title": title,
         "evidence": evidence,
         "recommendation": recommendation,
@@ -173,8 +177,38 @@ def detect_malware_indicators(events: list[dict[str, Any]]) -> list[dict[str, An
     return alerts
 
 
-def detect_brute_force(events: list[dict[str, Any]], threshold: int = BRUTE_FORCE_THRESHOLD) -> list[dict[str, Any]]:
-    """Detect repeated failed logins by source IP and username."""
+def _event_time(event: dict[str, Any]) -> datetime | None:
+    value = str(event.get("timestamp", "")).strip()
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _largest_time_window(items: list[dict[str, Any]], seconds: int) -> list[dict[str, Any]]:
+    timed = [(time, item) for item in items if (time := _event_time(item)) is not None]
+    if len(timed) != len(items):
+        return items
+    timed.sort(key=lambda pair: pair[0])
+    best: list[dict[str, Any]] = []
+    left = 0
+    for right, (right_time, _) in enumerate(timed):
+        while (right_time - timed[left][0]).total_seconds() > seconds:
+            left += 1
+        current = [item for _, item in timed[left:right + 1]]
+        if len(current) > len(best):
+            best = current
+    return best
+
+
+def detect_brute_force(
+    events: list[dict[str, Any]],
+    threshold: int = BRUTE_FORCE_THRESHOLD,
+    window_seconds: int = BRUTE_FORCE_WINDOW_SECONDS,
+) -> list[dict[str, Any]]:
+    """Detect repeated failed logins by source/user inside a time window."""
     groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for event in events:
         event_type = str(event.get("event_type", "")).lower()
@@ -192,17 +226,21 @@ def detect_brute_force(events: list[dict[str, Any]], threshold: int = BRUTE_FORC
 
     alerts = []
     for (src_ip, username), items in groups.items():
-        if len(items) >= threshold:
-            evidence = f"{len(items)} failed logins from {src_ip} for user {username}"
+        window_items = _largest_time_window(items, window_seconds)
+        if len(window_items) >= threshold:
+            evidence = (
+                f"{len(window_items)} failed logins from {src_ip} for user {username} "
+                f"within {window_seconds} seconds"
+            )
             alerts.append(
                 build_alert(
                     "brute_force",
-                    "High" if len(items) >= threshold * 2 else "Medium",
+                    "High" if len(window_items) >= threshold * 2 else "Medium",
                     "Possible brute-force login activity",
                     evidence,
                     "Review authentication logs, block or rate-limit the source, and enforce MFA/account lockout policy.",
                     ["T1110"],
-                    items,
+                    window_items,
                 )
             )
     return alerts
